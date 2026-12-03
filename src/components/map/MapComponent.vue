@@ -60,6 +60,7 @@ import StatusBar from './StatusBar.vue';
 import { loadSetting, saveSetting, removeSetting } from './utils/settings';
 
 const SATELLITE_DATA_EXPIRY = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
+const SATELLITE_FETCH_TIMEOUT = 2000; // ms before falling back to cached/local data
 
 // State
 let mapLayers: MapLayers;
@@ -124,7 +125,11 @@ async function loadSatellites() {
   // If no valid cached data, try to fetch from server
   if (!satelliteData) {
     try {
-      const response = await fetch('https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle');
+      // Celestrak may silently drop connections (e.g. IP firewalled); without a
+      // timeout the browser waits for the OS TCP timeout before we fall back.
+      const response = await fetch('https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle', {
+        signal: AbortSignal.timeout(SATELLITE_FETCH_TIMEOUT),
+      });
       if (response.ok) {
         satelliteData = await response.text();
         saveSetting('amateur_txt', satelliteData);
@@ -138,6 +143,12 @@ async function loadSatellites() {
     } catch (error) {
       console.warn('Error fetching satellite data:', error);
     }
+  }
+
+  // If the fetch failed, an expired cache is still fresher than the bundled file
+  if (!satelliteData && cachedData) {
+    satelliteData = cachedData;
+    console.log('Using expired cached satellite data');
   }
 
   // If both cache and fetch failed, use local file
