@@ -8,6 +8,7 @@ const {
   lastUpdated,
   fmSatellites,
   FM_PAGE_PATH,
+  orbitFromTle,
 } = require('./lib/seo-data');
 
 function urlEntry(loc, lastmod) {
@@ -24,6 +25,13 @@ function generateSitemap(satellites) {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
   xml += urlEntry(`${SITE_URL}/`, today);
+
+  // Raw TLE file served from public/: lastmod is the newest element-set epoch in it.
+  const tleEpochs = satellites
+    .map((sat) => orbitFromTle(sat.tle)?.epoch)
+    .filter(Boolean)
+    .sort();
+  xml += urlEntry(`${SITE_URL}/amateur.txt`, tleEpochs[tleEpochs.length - 1]);
 
   // FM satellites list: changes when any listed satellite's transmitter data does.
   const fmDates = fmSatellites(satellites)
