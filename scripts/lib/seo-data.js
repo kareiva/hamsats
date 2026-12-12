@@ -46,12 +46,33 @@ function loadFmLookup() {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 }
 
-function satellitePagePath(catalogNumber) {
+/**
+ * URL slug from the CelesTrak name: "SAUDISAT 1C (SO-50)" → "saudisat-1c-so-50".
+ * The app gets the slugs from the build (vite.config.ts), so this is the only copy.
+ */
+function satelliteSlug(name, catalogNumber) {
+  const alias = OSCAR_ALIASES[catalogNumber];
+  const base = alias && !name.includes(alias) ? `${name} ${alias}` : name;
+  const slug = base
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || catalogNumber;
+}
+
+/** Directory for a satellite; also served as /satellite/<id>/ (index.html). */
+function satelliteDirPath(catalogNumber) {
   return `/satellite/${catalogNumber}/`;
 }
 
-function satellitePageUrl(catalogNumber) {
-  return `${SITE_URL}${satellitePagePath(catalogNumber)}`;
+/** Canonical page path: /satellite/27607/saudisat-1c-so-50.html */
+function satellitePagePath(sat) {
+  return `${satelliteDirPath(sat.catalogNumber)}${satelliteSlug(sat.name, sat.catalogNumber)}.html`;
+}
+
+function satellitePageUrl(sat) {
+  return `${SITE_URL}${satellitePagePath(sat)}`;
 }
 
 /** Most recent `updated` date (YYYY-MM-DD) among a satellite's transmitters. */
@@ -269,6 +290,8 @@ module.exports = {
   loadSatellites,
   loadTransmitters,
   loadFmLookup,
+  satelliteSlug,
+  satelliteDirPath,
   satellitePagePath,
   satellitePageUrl,
   lastUpdated,

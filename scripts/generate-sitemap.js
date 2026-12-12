@@ -36,7 +36,7 @@ function generateSitemap(satellites) {
   // lastmod reflects the newest transmitter data change, not the build date.
   satellites.forEach((satellite) => {
     const lastmod = lastUpdated(loadTransmitters(satellite.catalogNumber));
-    xml += urlEntry(satellitePageUrl(satellite.catalogNumber), lastmod);
+    xml += urlEntry(satellitePageUrl(satellite), lastmod);
   });
 
   xml += '</urlset>\n';

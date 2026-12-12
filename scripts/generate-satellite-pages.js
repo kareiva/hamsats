@@ -12,6 +12,7 @@ const {
   loadTransmitters,
   fmSatellites,
   hasPassband,
+  satelliteDirPath,
   satellitePagePath,
   satellitePageUrl,
   lastUpdated,
@@ -220,7 +221,7 @@ function relatedSection(sat, satellites, fmSet) {
     .slice(0, RELATED_COUNT);
   if (byDistance.length === 0) return '';
   const items = byDistance
-    .map((s) => `<li><a href="${satellitePagePath(s.catalogNumber)}">${escapeHtml(displayName(s.name, s.catalogNumber))}</a></li>`)
+    .map((s) => `<li><a href="${satellitePagePath(s)}">${escapeHtml(displayName(s.name, s.catalogNumber))}</a></li>`)
     .join('\n');
   const heading = wantFm ? 'Other FM satellites' : 'More amateur radio satellites';
   const fmLink = wantFm
@@ -260,7 +261,7 @@ function satelliteBody(sat, satellites, transmitters, orbit, fmSet) {
 
 function satelliteLinks(satellites) {
   const items = satellites
-    .map((sat) => `<li><a href="${satellitePagePath(sat.catalogNumber)}">${escapeHtml(displayName(sat.name, sat.catalogNumber))}</a></li>`)
+    .map((sat) => `<li><a href="${satellitePagePath(sat)}">${escapeHtml(displayName(sat.name, sat.catalogNumber))}</a></li>`)
     .join('\n');
   return `<p><a href="${FM_PAGE_PATH}">FM satellites you can work with a handheld radio – frequencies and CTCSS tones</a></p>\n` +
     `<h2>Tracked amateur radio satellites</h2>\n<ul class="satellites">\n${items}\n</ul>`;
@@ -354,7 +355,7 @@ function renderSatellitePage(template, sat, satellites, fmSet) {
   const orbit = orbitFromTle(sat.tle);
   const title = satelliteTitle(sat.name, sat.catalogNumber);
   const description = buildDescription(sat, transmitters, orbit);
-  const url = satellitePageUrl(sat.catalogNumber);
+  const url = satellitePageUrl(sat);
   return renderPage(template, {
     title,
     description,
@@ -420,7 +421,7 @@ function fmBody(rows, receiveOnly) {
     const tone = ctcssTone(tx);
     const doppler = orbit && orbit.isLeo ? `±${dopplerKhz(tx.downlink_low, orbit)} kHz` : '';
     const altitude = orbit ? `${km((orbit.perigee + orbit.apogee) / 2)} km` : '';
-    return `<tr><td><a href="${satellitePagePath(sat.catalogNumber)}">${escapeHtml(name)}</a></td>` +
+    return `<tr><td><a href="${satellitePagePath(sat)}">${escapeHtml(name)}</a></td>` +
       `<td>${mode}</td><td>${mhz(tx.uplink_low)}</td><td>${mhz(tx.downlink_low)}</td>` +
       `<td>${tone ? `${tone} Hz` : 'none listed'}</td><td>${doppler}</td><td>${altitude}</td></tr>`;
   }).join('\n');
@@ -443,7 +444,7 @@ function fmBody(rows, receiveOnly) {
 <thead><tr><th>Satellite</th><th>Transmitter</th><th>Downlink</th><th>Mode</th></tr></thead>
 <tbody>
 ${receiveOnly.map(({ sat, tx, name }) =>
-    `<tr><td><a href="${satellitePagePath(sat.catalogNumber)}">${escapeHtml(name)}</a></td>` +
+    `<tr><td><a href="${satellitePagePath(sat)}">${escapeHtml(name)}</a></td>` +
     `<td>${escapeHtml(tx.description || '')}</td><td>${mhz(tx.downlink_low)}</td><td>${escapeHtml(tx.mode)}</td></tr>`).join('\n')}
 </tbody>
 </table>`
@@ -508,7 +509,7 @@ function fmStructuredData(rows, description, url) {
           '@type': 'ListItem',
           position: i + 1,
           name,
-          url: satellitePageUrl(sat.catalogNumber),
+          url: satellitePageUrl(sat),
         })),
       },
       {
@@ -555,10 +556,15 @@ function main() {
   // Clear pages from previous builds so removed satellites don't linger.
   fs.rmSync(path.join(DIST_DIR, 'satellite'), { recursive: true, force: true });
 
+  // Each satellite page is written twice with identical content: the canonical
+  // /satellite/<id>/<slug>.html and /satellite/<id>/ (index.html) for older links.
+  // Both carry the canonical link to the .html URL.
   satellites.forEach((sat) => {
-    const outDir = path.join(DIST_DIR, 'satellite', sat.catalogNumber);
+    const outDir = path.join(DIST_DIR, satelliteDirPath(sat.catalogNumber));
+    const html = renderSatellitePage(template, sat, satellites, fmSet);
     fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'index.html'), renderSatellitePage(template, sat, satellites, fmSet));
+    fs.writeFileSync(path.join(DIST_DIR, satellitePagePath(sat)), html);
+    fs.writeFileSync(path.join(outDir, 'index.html'), html);
   });
   console.log(`Generated ${satellites.length} satellite pages in ${path.join(DIST_DIR, 'satellite')}`);
 
@@ -566,6 +572,13 @@ function main() {
   fs.mkdirSync(fmDir, { recursive: true });
   fs.writeFileSync(path.join(fmDir, 'index.html'), renderFmPage(template, satellites));
   console.log(`Generated FM satellites page with ${fmSet.size} satellites in ${fmDir}`);
+
+  // 404 fallback for hosts that serve /404.html (GitHub Pages, Netlify, Cloudflare
+  // Pages, …): loads the app, which reads the NORAD ID from a mistyped or outdated
+  // /satellite/<id>/<slug>.html URL and corrects the address bar. Not indexable.
+  let notFound = replaceOrFail(template, /<link rel="canonical" href="[^"]*">\n?/, '', 'canonical link');
+  notFound = notFound.replace('<meta name="viewport"', '<meta name="robots" content="noindex">\n    <meta name="viewport"');
+  fs.writeFileSync(path.join(DIST_DIR, '404.html'), notFound);
 }
 
 main();

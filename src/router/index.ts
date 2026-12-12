@@ -11,7 +11,8 @@ const router = createRouter({
     },
     {
       // Static per-satellite pages (see scripts/generate-satellite-pages.js)
-      path: '/satellite/:id',
+      // /satellite/<id>/ and /satellite/<id>/<slug>.html (the slug is ignored)
+      path: '/satellite/:id/:slug?',
       name: 'satellite',
       component: HomeView
     },
