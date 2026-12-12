@@ -6,13 +6,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 npm run dev          # Start Vite dev server
-npm run build        # Type-check + build for production (also regenerates sitemap/robots.txt)
+npm run build        # Refresh TLEs (keeps local public/amateur.txt if the fetch fails), type-check + build for production (also regenerates sitemap/robots.txt and the static SEO pages)
 npm run build-only   # Build without type-check
 npm run type-check   # Run vue-tsc type checking only
 npm run lint         # ESLint with auto-fix
 
 # Data management (run manually when satellite/transponder data needs refreshing)
-npm run fetch-satellites            # Fetch TLE data from Celestrak → public/amateur.txt
+npm run fetch-satellites            # Fetch TLE data from Celestrak → public/amateur.txt (--fallback-to-local: keep the local copy on failure)
 npm run fetch-transponders          # Fetch transmitter data from SatNOGS API → public/transponders/
 npm run generate-transponder-lookup # Rebuild FM satellite lookup (public/fm-satellites.json)
 npm run generate-seo                # Regenerate sitemap.xml and robots.txt
