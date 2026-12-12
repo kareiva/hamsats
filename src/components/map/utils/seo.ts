@@ -22,6 +22,11 @@ export function satellitePagePath(catalogNumber: string): string {
   return `/satellite/${catalogNumber}/`;
 }
 
+/** True on the static FM satellites list page (scripts/generate-satellite-pages.js). */
+export function isFmSatellitesPage(): boolean {
+  return /^\/fm-satellites\/?$/.test(window.location.pathname);
+}
+
 /** NORAD ID from a /satellite/<id>/ path, or null. */
 export function satelliteIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/satellite\/(\d+)\/?$/);

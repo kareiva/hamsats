@@ -6,6 +6,8 @@ const {
   loadTransmitters,
   satellitePageUrl,
   lastUpdated,
+  fmSatellites,
+  FM_PAGE_PATH,
 } = require('./lib/seo-data');
 
 function urlEntry(loc, lastmod) {
@@ -22,6 +24,13 @@ function generateSitemap(satellites) {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
   xml += urlEntry(`${SITE_URL}/`, today);
+
+  // FM satellites list: changes when any listed satellite's transmitter data does.
+  const fmDates = fmSatellites(satellites)
+    .map(({ sat }) => lastUpdated(loadTransmitters(sat.catalogNumber)))
+    .filter(Boolean)
+    .sort();
+  xml += urlEntry(`${SITE_URL}${FM_PAGE_PATH}`, fmDates[fmDates.length - 1]);
 
   // One static page per satellite (built by generate-satellite-pages.js).
   // lastmod reflects the newest transmitter data change, not the build date.

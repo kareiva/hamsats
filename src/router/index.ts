@@ -16,6 +16,12 @@ const router = createRouter({
       component: HomeView
     },
     {
+      // Static FM satellites list; opens the map with the FM filter on
+      path: '/fm-satellites',
+      name: 'fm-satellites',
+      component: HomeView
+    },
+    {
       path: '/:pathMatch(.*)*',
       redirect: '/'
     }
