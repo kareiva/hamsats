@@ -58,6 +58,7 @@ import UpcomingSatellitesControl from './controls/UpcomingSatellitesControl.vue'
 import TransmitterInfoControl from './controls/TransmitterInfoControl.vue';
 import StatusBar from './StatusBar.vue';
 import { loadSetting, saveSetting, removeSetting } from './utils/settings';
+import { requestedSatelliteId, satelliteUrl, updatePageMeta } from './utils/seo';
 
 const SATELLITE_DATA_EXPIRY = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
 const SATELLITE_FETCH_TIMEOUT = 2000; // ms before falling back to cached/local data
@@ -208,9 +209,8 @@ async function loadSatellites() {
     satellites.value = satelliteList;
     console.log(`Loaded ${satelliteList.length} satellites`);
     
-    // Check URL parameters for satellite selection
-    const urlParams = new URLSearchParams(window.location.search);
-    const idParam = urlParams.get('id');
+    // Check the URL (/satellite/<id>/ or legacy ?id=<id>) for satellite selection
+    const idParam = requestedSatelliteId();
     
     if (idParam) {
       // Find satellite by catalog number
@@ -749,26 +749,18 @@ watch(homeCoordinates, async (newCoords) => {
 
 // Watch for changes in selectedSatellite
 watch(selectedSatellite, async (newSatellite) => {
-  // Update page title
-  document.title = newSatellite ? `Tracking ${newSatellite.name}` : 'HamSats by LY2EN';
-
   // Save selection state (including empty string for no selection)
   saveSetting('selectedSatellite', newSatellite);
 
-  // Update URL with satellite ID if selected
-  if (newSatellite) {
-    const satellite = satellites.value.find(sat => sat.name === newSatellite.name);
-    if (satellite && satellite.catalogNumber) {
-      // Update URL without reloading the page
-      const url = new URL(window.location.href);
-      url.searchParams.set('id', satellite.catalogNumber);
-      window.history.replaceState({}, '', url.toString());
-    }
-  } else {
-    // Remove id parameter from URL when no satellite is selected
-    const url = new URL(window.location.href);
-    url.searchParams.delete('id');
-    window.history.replaceState({}, '', url.toString());
+  // Point the URL at the satellite's page (or the homepage) and update the
+  // title/description/canonical tags to match, without reloading the page.
+  const selected = newSatellite
+    ? satellites.value.find(sat => sat.name === newSatellite.name)
+    : undefined;
+  if (!newSatellite || selected?.catalogNumber) {
+    const catalogNumber = selected?.catalogNumber ?? null;
+    window.history.replaceState(window.history.state, '', satelliteUrl(catalogNumber) + window.location.hash);
+    updatePageMeta(newSatellite && catalogNumber ? { name: newSatellite.name, catalogNumber } : null);
   }
 
   // First, clean up the old satellite and its features

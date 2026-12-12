@@ -8,6 +8,16 @@ const router = createRouter({
       path: '/',
       name: 'home',
       component: HomeView
+    },
+    {
+      // Static per-satellite pages (see scripts/generate-satellite-pages.js)
+      path: '/satellite/:id',
+      name: 'satellite',
+      component: HomeView
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/'
     }
   ]
 })
