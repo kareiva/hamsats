@@ -102,6 +102,8 @@ All user settings (home location, selected satellite, show-path toggle, Baofeng 
 - `?id=<NORAD_ID>` — legacy form. `main.ts` redirects it to `/satellite/<id>/` when that page exists; otherwise (satellite only in the live Celestrak feed) the app still selects it via the query string.
 - `src/components/map/utils/seo.ts` — `satelliteUrl()` picks the URL for a selection (updated via `history.replaceState`), `updatePageMeta()` keeps title/description/canonical in sync. The set of IDs with pages comes from `__SATELLITE_PAGE_IDS__`, injected by `vite.config.ts`.
 - Homepage meta lives in `index.html`; `HOME_TITLE`/`HOME_DESCRIPTION` in `seo.ts` must match it.
+- Satellite page text is data-driven: `displayName()` puts the OSCAR number first ("SO-50 (SAUDISAT 1C)"), `satelliteTitle()` picks the longest variant ≤ 60 chars (both duplicated in `scripts/lib/seo-data.js` and `seo.ts` — keep in sync), orbit facts come from the TLE (`orbitFromTle()`), and the "How to work" paragraph from the headline SatNOGS transmitter. Transmitters with a ≥ 10 kHz passband are treated as linear transponders even when SatNOGS tags them FM (QO-100).
+- `preservePrerenderedContent()` (called in `main.ts` before mount) moves the static content out of `#app` and keeps it visually hidden, so screen readers and rendering crawlers still see it; it is hidden once the user selects a different satellite.
 
 ## UX / Style rules
 
