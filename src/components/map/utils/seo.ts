@@ -1,9 +1,9 @@
 // Page URLs, meta tags and structured data for satellite selection.
 //
 // Satellites listed in public/amateur.txt at build time get a static page at
-// /satellite/<NORAD_ID>/ (scripts/generate-satellite-pages.js). Any other
-// satellite (e.g. one only present in the live Celestrak feed) falls back to
-// the legacy /?id=<NORAD_ID> URL.
+// /satellite/<NORAD_ID>/<slug>.html (also served at /satellite/<NORAD_ID>/) by
+// scripts/generate-satellite-pages.js. Any other satellite (e.g. one only
+// present in the live Celestrak feed) falls back to the legacy /?id=<NORAD_ID> URL.
 
 const SITE_URL = 'https://www.hamsats.com';
 
@@ -12,19 +12,28 @@ const HOME_TITLE = 'HamSats – Live Amateur Radio Satellite Tracker & Pass Pred
 const HOME_DESCRIPTION =
   'Free real-time amateur radio satellite tracker: live positions, footprints and passes over your location, plus FM satellites you can work with a handheld radio.';
 
-const pageIds = new Set<string>(__SATELLITE_PAGE_IDS__);
+const pageSlugs: Record<string, string> = __SATELLITE_PAGES__;
 
 export function hasSatellitePage(catalogNumber: string): boolean {
-  return pageIds.has(catalogNumber);
+  return Object.prototype.hasOwnProperty.call(pageSlugs, catalogNumber);
 }
 
+/** Canonical page path, e.g. /satellite/27607/saudisat-1c-so-50.html */
 export function satellitePagePath(catalogNumber: string): string {
-  return `/satellite/${catalogNumber}/`;
+  return `/satellite/${catalogNumber}/${pageSlugs[catalogNumber]}.html`;
 }
 
-/** NORAD ID from a /satellite/<id>/ path, or null. */
+/** True on the static FM satellites list page (scripts/generate-satellite-pages.js). */
+export function isFmSatellitesPage(): boolean {
+  return /^\/fm-satellites\/?$/.test(window.location.pathname);
+}
+
+/**
+ * NORAD ID from /satellite/<id>, /satellite/<id>/ or /satellite/<id>/<anything>.html,
+ * or null. The slug is ignored, so outdated or mistyped names still open the satellite.
+ */
 export function satelliteIdFromPath(pathname: string): string | null {
-  const match = pathname.match(/^\/satellite\/(\d+)\/?$/);
+  const match = pathname.match(/^\/satellite\/(\d+)(?:\/(?:[^/]+\.html)?)?$/);
   return match ? match[1] : null;
 }
 
@@ -110,10 +119,12 @@ function buildStructuredData(name: string | null, title: string, description: st
 }
 
 // The statically served page already carries the best meta, structured data
-// and prerendered content for its own URL, so restore those rather than
-// overwrite them with the generic versions built here.
+// and prerendered content for its canonical URL, so restore those rather than
+// overwrite them with the generic versions built here. Matching on the canonical
+// link (not the address bar) means /satellite/<id>/ and <slug>.html count as the
+// same page, and the 404 fallback (no canonical) never restores homepage text.
 const initialPage = {
-  path: window.location.pathname + window.location.search,
+  canonicalUrl: document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href ?? null,
   title: document.title,
   description: metaContent('meta[name="description"]'),
   structuredData: structuredDataElement()?.textContent ?? '',
@@ -136,7 +147,7 @@ export function updatePageMeta(satellite: { name: string; catalogNumber?: string
   const catalogNumber = satellite?.catalogNumber ?? null;
   const path = satelliteUrl(catalogNumber);
   const url = `${SITE_URL}${path}`;
-  const isInitialPage = path === initialPage.path;
+  const isInitialPage = url === initialPage.canonicalUrl;
 
   let title: string;
   let description: string;

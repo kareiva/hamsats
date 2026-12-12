@@ -58,7 +58,7 @@ import UpcomingSatellitesControl from './controls/UpcomingSatellitesControl.vue'
 import TransmitterInfoControl from './controls/TransmitterInfoControl.vue';
 import StatusBar from './StatusBar.vue';
 import { loadSetting, saveSetting, removeSetting } from './utils/settings';
-import { requestedSatelliteId, satelliteUrl, updatePageMeta } from './utils/seo';
+import { isFmSatellitesPage, requestedSatelliteId, satelliteUrl, updatePageMeta } from './utils/seo';
 
 const SATELLITE_DATA_EXPIRY = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
 const SATELLITE_FETCH_TIMEOUT = 2000; // ms before falling back to cached/local data
@@ -72,7 +72,8 @@ const aglHeight = ref<number>(0);
 const selectedSatellite = ref<SatelliteWithName | null>(null);
 const satellites = ref<{ name: string; tle: [string, string]; position?: { lat: number; lng: number; height: number }; distance?: number; catalogNumber?: string }[]>([]);
 const showPath = ref<boolean>(false);
-const baofengMode = ref<boolean>(loadSetting('baofengMode', false));
+// The FM satellites page turns the filter on for this visit; it is only saved if the user toggles it.
+const baofengMode = ref<boolean>(isFmSatellitesPage() || loadSetting('baofengMode', false));
 const satelliteInfo = ref<SatelliteInfo | null>(null);
 const nextPassEvent = ref<{ type: 'AOS' | 'EOS'; time: Date } | null>(null);
 const passEventRemainingSeconds = ref<number | null>(null);
@@ -224,7 +225,8 @@ async function loadSatellites() {
     }
     
     // If no satellite selected from URL, try to load saved selection
-    if (!selectedSatellite.value) {
+    // (not on the FM satellites page, which should open on the FM sky view)
+    if (!selectedSatellite.value && !isFmSatellitesPage()) {
       const savedSatellite = loadSetting<SatelliteWithName | null>('selectedSatellite', null);
       if (savedSatellite) {
         const satellite = satelliteList.find(sat => sat.name === savedSatellite.name);

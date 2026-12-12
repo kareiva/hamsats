@@ -10,21 +10,30 @@ const {
   SITE_URL,
   loadSatellites,
   loadTransmitters,
-  loadFmLookup,
+  fmSatellites,
+  hasPassband,
+  satelliteDirPath,
   satellitePagePath,
   satellitePageUrl,
   lastUpdated,
   displayName,
   satelliteTitle,
   orbitFromTle,
+  isActive,
+  isLinear,
+  isFm,
+  isTransceiver,
+  ctcssTone,
+  sortTransmitters,
+  pickHeadlineTransmitter,
+  dopplerKhz,
+  fmChannel,
+  FM_PAGE_PATH,
 } = require('./lib/seo-data');
 
 const DIST_DIR = path.join(__dirname, '../dist');
 const MAX_DESCRIPTION = 160;
 const RELATED_COUNT = 8;
-const SPEED_OF_LIGHT_KM_S = 299792.458;
-const EARTH_RADIUS_KM = 6378.137;
-const MU_KM3_S2 = 398600.4418;
 
 // --- Formatting ------------------------------------------------------------
 
@@ -52,100 +61,6 @@ function mhzRange(low, high) {
 
 function km(value) {
   return Math.round(value).toLocaleString('en-US');
-}
-
-// --- Transmitter classification -------------------------------------------
-
-function isActive(tx) {
-  return tx.alive && tx.status === 'active';
-}
-
-/** A passband of 10 kHz or more is a linear transponder, whatever SatNOGS lists as its mode. */
-function hasPassband(tx) {
-  const width = (low, high) => (low && high ? high - low : 0);
-  return width(tx.uplink_low, tx.uplink_high) >= 10000 || width(tx.downlink_low, tx.downlink_high) >= 10000;
-}
-
-function isLinear(tx) {
-  return hasPassband(tx);
-}
-
-/** Single-channel FM (repeaters, digipeaters); passbands tagged FM are linear. */
-function isFm(tx) {
-  return !hasPassband(tx) && (/FM/.test(tx.mode || '') || /FM/.test(tx.uplink_mode || ''));
-}
-
-function isTransceiver(tx) {
-  return Boolean(tx.uplink_low && tx.downlink_low);
-}
-
-function ctcssTone(tx) {
-  const match = (tx.description || '').match(/CTCSS\s*([\d.]+)\s*Hz/i) ||
-    (tx.description || '').match(/\b(67(?:\.0)?|71\.9|74\.4|77\.0|88\.5|100\.0|141\.3|151\.4)\s*Hz/i);
-  return match ? match[1] : null;
-}
-
-/** Order: active first, then transceivers (have an uplink), then by downlink frequency. */
-function sortTransmitters(transmitters) {
-  return [...transmitters].sort((a, b) =>
-    Number(isActive(b)) - Number(isActive(a)) ||
-    Number(isTransceiver(b)) - Number(isTransceiver(a)) ||
-    (a.downlink_low || Infinity) - (b.downlink_low || Infinity)
-  );
-}
-
-/** The transmitter most useful to a ham: FM repeater > FM > linear > any uplink > beacon. */
-function pickHeadlineTransmitter(transmitters) {
-  const active = transmitters.filter(isActive);
-  const isRepeater = (tx) => /repeater|transponder/i.test(tx.description || '');
-  const transceivers = active.filter(isTransceiver);
-
-  return (
-    transceivers.find((tx) => isFm(tx) && isRepeater(tx)) ||
-    transceivers.find(isFm) ||
-    mergedLinearTransponder(transceivers.filter(isLinear)) ||
-    transceivers.find(isRepeater) ||
-    transceivers[0] ||
-    active.find((tx) => tx.downlink_low) ||
-    null
-  );
-}
-
-/**
- * Linear transponders are often listed as several adjacent segments (QO-100's
- * CW / digimode / SSB sub-bands). Merge the segments sharing the widest
- * segment's bands into one passband; distinct transponders (e.g. V/U and U/V)
- * stay separate.
- */
-function mergedLinearTransponder(linear) {
-  if (linear.length === 0) return null;
-  const width = (tx) => (tx.downlink_high || tx.downlink_low) - tx.downlink_low;
-  const widest = [...linear].sort((a, b) => width(b) - width(a))[0];
-  const sameBands = linear.filter((tx) =>
-    Math.abs(tx.uplink_low - widest.uplink_low) < 1e6 && Math.abs(tx.downlink_low - widest.downlink_low) < 1e6);
-  if (sameBands.length === 1) return widest;
-  const min = (key) => Math.min(...sameBands.map((tx) => tx[key]));
-  const max = (low, high) => Math.max(...sameBands.map((tx) => tx[high] || tx[low]));
-  return {
-    ...widest,
-    description: 'linear transponder',
-    uplink_low: min('uplink_low'),
-    uplink_high: max('uplink_low', 'uplink_high'),
-    downlink_low: min('downlink_low'),
-    downlink_high: max('downlink_low', 'downlink_high'),
-  };
-}
-
-/** Largest Doppler shift (Hz) seen by a ground station, for a circular-ish LEO orbit. */
-function maxDopplerHz(freqHz, orbit) {
-  const radius = EARTH_RADIUS_KM + (orbit.perigee + orbit.apogee) / 2;
-  const speed = Math.sqrt(MU_KM3_S2 / radius); // km/s
-  const radialAtHorizon = speed * (EARTH_RADIUS_KM / radius);
-  return (freqHz * radialAtHorizon) / SPEED_OF_LIGHT_KM_S;
-}
-
-function dopplerKhz(freqHz, orbit) {
-  return (maxDopplerHz(freqHz, orbit) / 1000).toFixed(1);
 }
 
 // --- Text ------------------------------------------------------------------
@@ -296,8 +211,8 @@ function sourcesNote(orbit, transmitters) {
 }
 
 /** Up to RELATED_COUNT nearby satellites in the list, preferring the same FM status. */
-function relatedSection(sat, satellites, fmLookup) {
-  const isFmSat = (s) => fmLookup[s.catalogNumber] === true;
+function relatedSection(sat, satellites, fmSet) {
+  const isFmSat = (s) => fmSet.has(s.catalogNumber);
   const wantFm = isFmSat(sat);
   const index = satellites.indexOf(sat);
   const byDistance = satellites
@@ -306,13 +221,16 @@ function relatedSection(sat, satellites, fmLookup) {
     .slice(0, RELATED_COUNT);
   if (byDistance.length === 0) return '';
   const items = byDistance
-    .map((s) => `<li><a href="${satellitePagePath(s.catalogNumber)}">${escapeHtml(displayName(s.name, s.catalogNumber))}</a></li>`)
+    .map((s) => `<li><a href="${satellitePagePath(s)}">${escapeHtml(displayName(s.name, s.catalogNumber))}</a></li>`)
     .join('\n');
   const heading = wantFm ? 'Other FM satellites' : 'More amateur radio satellites';
-  return `<h2>${heading}</h2>\n      <ul class="satellites">\n${items}\n</ul>`;
+  const fmLink = wantFm
+    ? `\n      <p><a href="${FM_PAGE_PATH}">All FM satellites with frequencies and CTCSS tones</a></p>`
+    : '';
+  return `<h2>${heading}</h2>\n      <ul class="satellites">\n${items}\n</ul>${fmLink}`;
 }
 
-function satelliteBody(sat, satellites, transmitters, orbit, fmLookup) {
+function satelliteBody(sat, satellites, transmitters, orbit, fmSet) {
   const name = escapeHtml(displayName(sat.name, sat.catalogNumber));
   const short = escapeHtml(shortName(sat));
   const headline = pickHeadlineTransmitter(transmitters);
@@ -335,7 +253,7 @@ function satelliteBody(sat, satellites, transmitters, orbit, fmLookup) {
       ${transmitterTable(sat, transmitters)}
       ${orbitSection(sat, orbit)}
       ${sourcesNote(orbit, transmitters)}
-      ${relatedSection(sat, satellites, fmLookup)}
+      ${relatedSection(sat, satellites, fmSet)}
       <p><a href="/">See all amateur radio satellites on HamSats</a></p>
       <noscript><p>The interactive tracker needs JavaScript enabled.</p></noscript>
     </main>`;
@@ -343,9 +261,10 @@ function satelliteBody(sat, satellites, transmitters, orbit, fmLookup) {
 
 function satelliteLinks(satellites) {
   const items = satellites
-    .map((sat) => `<li><a href="${satellitePagePath(sat.catalogNumber)}">${escapeHtml(displayName(sat.name, sat.catalogNumber))}</a></li>`)
+    .map((sat) => `<li><a href="${satellitePagePath(sat)}">${escapeHtml(displayName(sat.name, sat.catalogNumber))}</a></li>`)
     .join('\n');
-  return `<h2>Tracked amateur radio satellites</h2>\n<ul class="satellites">\n${items}\n</ul>`;
+  return `<p><a href="${FM_PAGE_PATH}">FM satellites you can work with a handheld radio – frequencies and CTCSS tones</a></p>\n` +
+    `<h2>Tracked amateur radio satellites</h2>\n<ul class="satellites">\n${items}\n</ul>`;
 }
 
 // --- Structured data -------------------------------------------------------
@@ -402,14 +321,8 @@ function replaceOrFail(html, re, replacement, label) {
   return html.replace(re, () => replacement);
 }
 
-function renderSatellitePage(template, sat, satellites, fmLookup) {
-  const transmitters = loadTransmitters(sat.catalogNumber);
-  const orbit = orbitFromTle(sat.tle);
-  const title = satelliteTitle(sat.name, sat.catalogNumber);
-  const description = buildDescription(sat, transmitters, orbit);
-  const url = satellitePageUrl(sat.catalogNumber);
-  const imageAlt = `HamSats map tracking ${displayName(sat.name, sat.catalogNumber)} with its footprint and line of sight`;
-
+/** Rewrite title, description, canonical, social tags, JSON-LD and body of the template. */
+function renderPage(template, { title, description, url, imageAlt, structuredData, body }) {
   let html = template;
   html = replaceOrFail(html, /<title>[\s\S]*?<\/title>/, `<title>${escapeHtml(title)}</title>`, '<title>');
   html = setMeta(html, 'name', 'description', description);
@@ -422,21 +335,207 @@ function renderSatellitePage(template, sat, satellites, fmLookup) {
   html = setMeta(html, 'name', 'twitter:title', title);
   html = setMeta(html, 'name', 'twitter:description', description);
   html = setMeta(html, 'name', 'twitter:image:alt', imageAlt);
-
   html = replaceOrFail(
     html,
     /<script type="application\/ld\+json" id="structured-data">[\s\S]*?<\/script>/,
-    `<script type="application/ld+json" id="structured-data">\n${JSON.stringify(structuredData(sat, title, description, url), null, 2).replace(/</g, '\\u003c')}\n    </script>`,
+    `<script type="application/ld+json" id="structured-data">\n${JSON.stringify(structuredData, null, 2).replace(/</g, '\\u003c')}\n    </script>`,
     'structured data block'
   );
-
   html = replaceOrFail(
     html,
     /<!--prerender:start-->[\s\S]*?<!--prerender:end-->/,
-    `<!--prerender:start-->${satelliteBody(sat, satellites, transmitters, orbit, fmLookup)}<!--prerender:end-->`,
+    `<!--prerender:start-->${body}<!--prerender:end-->`,
     'prerender block'
   );
   return html;
+}
+
+function renderSatellitePage(template, sat, satellites, fmSet) {
+  const transmitters = loadTransmitters(sat.catalogNumber);
+  const orbit = orbitFromTle(sat.tle);
+  const title = satelliteTitle(sat.name, sat.catalogNumber);
+  const description = buildDescription(sat, transmitters, orbit);
+  const url = satellitePageUrl(sat);
+  return renderPage(template, {
+    title,
+    description,
+    url,
+    imageAlt: `HamSats map tracking ${displayName(sat.name, sat.catalogNumber)} with its footprint and line of sight`,
+    structuredData: structuredData(sat, title, description, url),
+    body: satelliteBody(sat, satellites, transmitters, orbit, fmSet),
+  });
+}
+
+// --- FM satellites page ----------------------------------------------------
+
+const FM_TITLE = 'FM Ham Radio Satellites – Frequencies, CTCSS Tones & Passes';
+
+/** IARU satellite band letter for the 2 m / 70 cm segments a handheld covers. */
+function bandLetter(hz) {
+  if (hz >= 144e6 && hz <= 148e6) return 'V';
+  if (hz >= 430e6 && hz <= 440e6) return 'U';
+  return null;
+}
+
+function inHandheldBands(hz) {
+  return bandLetter(hz) !== null;
+}
+
+function fmDescription(count) {
+  return `${count} active FM amateur radio satellites you can work with a Baofeng or other dual-band handheld: ` +
+    'uplink, downlink, CTCSS tone and Doppler shift for each.';
+}
+
+/** Rows for the FM table, sorted by display name (numbers in natural order). */
+function fmRows(satellites) {
+  return fmSatellites(satellites)
+    .map(({ sat, tx }) => ({ sat, tx, orbit: orbitFromTle(sat.tle), name: displayName(sat.name, sat.catalogNumber) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+}
+
+/** FM downlinks without an uplink that a 2 m / 70 cm handheld can receive. */
+function receiveOnlyRows(satellites) {
+  const rows = [];
+  satellites.forEach((sat) => {
+    loadTransmitters(sat.catalogNumber).forEach((tx) => {
+      if (isActive(tx) && !tx.uplink_low && tx.downlink_low && !hasPassband(tx) &&
+          /FM/.test(tx.mode || '') && inHandheldBands(tx.downlink_low)) {
+        rows.push({ sat, tx, name: displayName(sat.name, sat.catalogNumber) });
+      }
+    });
+  });
+  return rows.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+}
+
+/** Five 5 kHz-step memories covering the Doppler swing, AOS first. */
+function dopplerMemories(freqHz, isDownlink) {
+  const steps = [10000, 5000, 0, -5000, -10000].map((offset) => (isDownlink ? offset : -offset));
+  return steps.map((offset) => mhzValue(freqHz + offset));
+}
+
+function fmBody(rows, receiveOnly) {
+  const tableRows = rows.map(({ sat, tx, orbit, name }) => {
+    const up = bandLetter(tx.uplink_low);
+    const down = bandLetter(tx.downlink_low);
+    const mode = up && down ? `${up}/${down}` : '';
+    const tone = ctcssTone(tx);
+    const doppler = orbit && orbit.isLeo ? `±${dopplerKhz(tx.downlink_low, orbit)} kHz` : '';
+    const altitude = orbit ? `${km((orbit.perigee + orbit.apogee) / 2)} km` : '';
+    return `<tr><td><a href="${satellitePagePath(sat)}">${escapeHtml(name)}</a></td>` +
+      `<td>${mode}</td><td>${mhz(tx.uplink_low)}</td><td>${mhz(tx.downlink_low)}</td>` +
+      `<td>${tone ? `${tone} Hz` : 'none listed'}</td><td>${doppler}</td><td>${altitude}</td></tr>`;
+  }).join('\n');
+
+  // Worked example for the memory-channel tip: prefer SO-50, the classic FM satellite.
+  const example = rows.find((r) => r.sat.catalogNumber === '27607') || rows[0];
+  let exampleText = '';
+  if (example) {
+    const short = escapeHtml(example.name.replace(/ \(.*\)$/, ''));
+    const downIsUhf = bandLetter(example.tx.downlink_low) === 'U';
+    const freq = downIsUhf ? example.tx.downlink_low : example.tx.uplink_low;
+    const memories = dopplerMemories(freq, downIsUhf).join(', ');
+    exampleText = ` For ${short}, that is ${memories} MHz on the ${downIsUhf ? 'downlink' : 'uplink'}.`;
+  }
+
+  const receiveSection = receiveOnly.length
+    ? `<h2>FM downlinks you can listen to</h2>
+      <p>These FM transmitters have no uplink, but a 2 m / 70 cm handheld can still receive them.</p>
+      <table>
+<thead><tr><th>Satellite</th><th>Transmitter</th><th>Downlink</th><th>Mode</th></tr></thead>
+<tbody>
+${receiveOnly.map(({ sat, tx, name }) =>
+    `<tr><td><a href="${satellitePagePath(sat)}">${escapeHtml(name)}</a></td>` +
+    `<td>${escapeHtml(tx.description || '')}</td><td>${mhz(tx.downlink_low)}</td><td>${escapeHtml(tx.mode)}</td></tr>`).join('\n')}
+</tbody>
+</table>`
+    : '';
+
+  return `<main class="prerender">
+      <nav aria-label="Breadcrumb"><a href="/">HamSats</a> › FM satellites</nav>
+      <h1>FM amateur radio satellites you can work with a handheld</h1>
+      <p>These ${rows.length} satellites carry an active single-channel FM transponder, the easiest way to make
+        a contact through space. A dual-band handheld such as a Baofeng UV-5R with a directional antenna,
+        like a handheld 2 m / 70 cm Yagi, is enough during a good pass. Open the live map to see when each
+        one is next above your horizon.</p>
+      <h2>FM satellite frequencies and CTCSS tones</h2>
+      <table>
+<thead><tr><th>Satellite</th><th>Mode</th><th>Uplink</th><th>Downlink</th><th>CTCSS</th><th>Doppler (downlink)</th><th>Altitude</th></tr></thead>
+<tbody>
+${tableRows}
+</tbody>
+</table>
+      <p>Mode is the uplink/downlink band: V = 2 m, U = 70 cm. Doppler is the largest shift you will hear on the
+        downlink during a pass, calculated from the current orbit.</p>
+      <h2>How to work an FM satellite with a Baofeng</h2>
+      <ol>
+        <li>Program a split memory: transmit on the uplink, receive on the downlink. Set the CTCSS tone on
+          transmit only, where the table lists one.</li>
+        <li>Correct for Doppler on the 70 cm side, where the shift is about three times larger than on 2 m.
+          Store five memories 5 kHz apart and step through them from AOS to LOS: start high on a 70 cm downlink
+          and step down, or start low on a 70 cm uplink and step up.${exampleText}</li>
+        <li>Set your location on the HamSats map and pick a pass that climbs above about 20° elevation.
+          Follow the satellite across the sky with the antenna.</li>
+        <li>Listen before you transmit, keep contacts short (callsign and grid locator) and leave room for
+          other stations.</li>
+      </ol>
+      ${receiveSection}
+      <p>Frequencies from the SatNOGS DB; orbital elements from CelesTrak. Satellites are listed when SatNOGS
+        reports an active FM uplink and downlink. Turn on the FM filter on the map to show only these satellites.</p>
+      <p><a href="/">Open the live HamSats tracker</a></p>
+      <noscript><p>The interactive tracker needs JavaScript enabled.</p></noscript>
+    </main>`;
+}
+
+function fmStructuredData(rows, description, url) {
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebPage',
+        '@id': url,
+        url,
+        name: FM_TITLE,
+        description,
+        isPartOf: { '@type': 'WebSite', name: 'HamSats', url: `${SITE_URL}/` },
+        mainEntity: { '@id': `${url}#list` },
+        breadcrumb: { '@id': `${url}#breadcrumb` },
+      },
+      {
+        '@type': 'ItemList',
+        '@id': `${url}#list`,
+        name: 'FM amateur radio satellites',
+        numberOfItems: rows.length,
+        itemListElement: rows.map(({ sat, name }, i) => ({
+          '@type': 'ListItem',
+          position: i + 1,
+          name,
+          url: satellitePageUrl(sat),
+        })),
+      },
+      {
+        '@type': 'BreadcrumbList',
+        '@id': `${url}#breadcrumb`,
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'HamSats', item: `${SITE_URL}/` },
+          { '@type': 'ListItem', position: 2, name: 'FM satellites', item: url },
+        ],
+      },
+    ],
+  };
+}
+
+function renderFmPage(template, satellites) {
+  const rows = fmRows(satellites);
+  const description = fmDescription(rows.length);
+  const url = `${SITE_URL}${FM_PAGE_PATH}`;
+  return renderPage(template, {
+    title: FM_TITLE,
+    description,
+    url,
+    imageAlt: 'HamSats map showing FM amateur radio satellites and their footprints',
+    structuredData: fmStructuredData(rows, description, url),
+    body: fmBody(rows, receiveOnlyRows(satellites)),
+  });
 }
 
 function main() {
@@ -447,9 +546,9 @@ function main() {
   }
 
   const satellites = loadSatellites();
-  const fmLookup = loadFmLookup();
+  const fmSet = new Set(fmSatellites(satellites).map(({ sat }) => sat.catalogNumber));
 
-  // Homepage: add crawlable links to every satellite page.
+  // Homepage: add crawlable links to the FM page and every satellite page.
   let template = fs.readFileSync(indexPath, 'utf8');
   template = replaceOrFail(template, /<!--prerender:links-->/, satelliteLinks(satellites), 'prerender links marker');
   fs.writeFileSync(indexPath, template);
@@ -457,13 +556,29 @@ function main() {
   // Clear pages from previous builds so removed satellites don't linger.
   fs.rmSync(path.join(DIST_DIR, 'satellite'), { recursive: true, force: true });
 
+  // Each satellite page is written twice with identical content: the canonical
+  // /satellite/<id>/<slug>.html and /satellite/<id>/ (index.html) for older links.
+  // Both carry the canonical link to the .html URL.
   satellites.forEach((sat) => {
-    const outDir = path.join(DIST_DIR, 'satellite', sat.catalogNumber);
+    const outDir = path.join(DIST_DIR, satelliteDirPath(sat.catalogNumber));
+    const html = renderSatellitePage(template, sat, satellites, fmSet);
     fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'index.html'), renderSatellitePage(template, sat, satellites, fmLookup));
+    fs.writeFileSync(path.join(DIST_DIR, satellitePagePath(sat)), html);
+    fs.writeFileSync(path.join(outDir, 'index.html'), html);
   });
-
   console.log(`Generated ${satellites.length} satellite pages in ${path.join(DIST_DIR, 'satellite')}`);
+
+  const fmDir = path.join(DIST_DIR, FM_PAGE_PATH);
+  fs.mkdirSync(fmDir, { recursive: true });
+  fs.writeFileSync(path.join(fmDir, 'index.html'), renderFmPage(template, satellites));
+  console.log(`Generated FM satellites page with ${fmSet.size} satellites in ${fmDir}`);
+
+  // 404 fallback for hosts that serve /404.html (GitHub Pages, Netlify, Cloudflare
+  // Pages, …): loads the app, which reads the NORAD ID from a mistyped or outdated
+  // /satellite/<id>/<slug>.html URL and corrects the address bar. Not indexable.
+  let notFound = replaceOrFail(template, /<link rel="canonical" href="[^"]*">\n?/, '', 'canonical link');
+  notFound = notFound.replace('<meta name="viewport"', '<meta name="robots" content="noindex">\n    <meta name="viewport"');
+  fs.writeFileSync(path.join(DIST_DIR, '404.html'), notFound);
 }
 
 main();

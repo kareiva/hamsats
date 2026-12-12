@@ -1,20 +1,20 @@
 import { fileURLToPath, URL } from 'node:url'
-import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-// NORAD IDs that get a static /satellite/<id>/ page at build time. Must match
-// loadSatellites() in scripts/lib/seo-data.js (both read public/amateur.txt).
-function satellitePageIds(): string[] {
-  const text = readFileSync(fileURLToPath(new URL('./public/amateur.txt', import.meta.url)), 'utf8')
-  const ids = new Set<string>()
-  for (const line of text.split('\n')) {
-    const match = line.trim().match(/^1\s+(\d+)/)
-    if (match) ids.add(match[1])
+// NORAD ID → URL slug for every satellite that gets a static
+// /satellite/<id>/<slug>.html page, from the same code that generates the pages.
+function satellitePageSlugs(): Record<string, string> {
+  const require = createRequire(import.meta.url)
+  const { loadSatellites, satelliteSlug } = require('./scripts/lib/seo-data.js')
+  const slugs: Record<string, string> = {}
+  for (const sat of loadSatellites() as { name: string; catalogNumber: string }[]) {
+    slugs[sat.catalogNumber] = satelliteSlug(sat.name, sat.catalogNumber)
   }
-  return [...ids]
+  return slugs
 }
 
 // After the bundle is written, generate the per-satellite static pages.
@@ -37,7 +37,7 @@ export default defineConfig({
     satellitePages(),
   ],
   define: {
-    __SATELLITE_PAGE_IDS__: JSON.stringify(satellitePageIds())
+    __SATELLITE_PAGES__: JSON.stringify(satellitePageSlugs())
   },
   resolve: {
     alias: {

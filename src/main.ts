@@ -5,7 +5,8 @@ import { hasSatellitePage, preservePrerenderedContent, satellitePagePath } from 
 
 import './assets/main.css'
 
-// Legacy links (/?id=<NORAD_ID>) redirect to the satellite's own static page.
+// Legacy links (/?id=<NORAD_ID>) redirect to the satellite's own static page
+// (/satellite/<id>/<slug>.html).
 const legacyId = new URLSearchParams(window.location.search).get('id');
 
 if (window.location.pathname === '/' && legacyId && hasSatellitePage(legacyId)) {

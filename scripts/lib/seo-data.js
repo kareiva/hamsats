@@ -46,12 +46,33 @@ function loadFmLookup() {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 }
 
-function satellitePagePath(catalogNumber) {
+/**
+ * URL slug from the CelesTrak name: "SAUDISAT 1C (SO-50)" → "saudisat-1c-so-50".
+ * The app gets the slugs from the build (vite.config.ts), so this is the only copy.
+ */
+function satelliteSlug(name, catalogNumber) {
+  const alias = OSCAR_ALIASES[catalogNumber];
+  const base = alias && !name.includes(alias) ? `${name} ${alias}` : name;
+  const slug = base
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || catalogNumber;
+}
+
+/** Directory for a satellite; also served as /satellite/<id>/ (index.html). */
+function satelliteDirPath(catalogNumber) {
   return `/satellite/${catalogNumber}/`;
 }
 
-function satellitePageUrl(catalogNumber) {
-  return `${SITE_URL}${satellitePagePath(catalogNumber)}`;
+/** Canonical page path: /satellite/27607/saudisat-1c-so-50.html */
+function satellitePagePath(sat) {
+  return `${satelliteDirPath(sat.catalogNumber)}${satelliteSlug(sat.name, sat.catalogNumber)}.html`;
+}
+
+function satellitePageUrl(sat) {
+  return `${SITE_URL}${satellitePagePath(sat)}`;
 }
 
 /** Most recent `updated` date (YYYY-MM-DD) among a satellite's transmitters. */
@@ -101,6 +122,7 @@ function satelliteTitle(name, catalogNumber) {
 
 const EARTH_RADIUS_KM = 6378.137;
 const MU_KM3_S2 = 398600.4418;
+const SPEED_OF_LIGHT_KM_S = 299792.458;
 
 /** Approximate orbit facts from a TLE (fixed-column format). */
 function orbitFromTle([line1, line2]) {
@@ -151,15 +173,142 @@ function orbitFromTle([line1, line2]) {
   };
 }
 
+// --- Transmitter classification -------------------------------------------
+
+function isActive(tx) {
+  return tx.alive && tx.status === 'active';
+}
+
+/** A passband of 10 kHz or more is a linear transponder, whatever SatNOGS lists as its mode. */
+function hasPassband(tx) {
+  const width = (low, high) => (low && high ? high - low : 0);
+  return width(tx.uplink_low, tx.uplink_high) >= 10000 || width(tx.downlink_low, tx.downlink_high) >= 10000;
+}
+
+function isLinear(tx) {
+  return hasPassband(tx);
+}
+
+/** Single-channel FM (repeaters, digipeaters); passbands tagged FM are linear. */
+function isFm(tx) {
+  return !hasPassband(tx) && (/FM/.test(tx.mode || '') || /FM/.test(tx.uplink_mode || ''));
+}
+
+function isTransceiver(tx) {
+  return Boolean(tx.uplink_low && tx.downlink_low);
+}
+
+function ctcssTone(tx) {
+  const match = (tx.description || '').match(/CTCSS\s*([\d.]+)\s*Hz/i) ||
+    (tx.description || '').match(/\b(67(?:\.0)?|71\.9|74\.4|77\.0|88\.5|100\.0|141\.3|151\.4)\s*Hz/i);
+  return match ? match[1] : null;
+}
+
+/** Order: active first, then transceivers (have an uplink), then by downlink frequency. */
+function sortTransmitters(transmitters) {
+  return [...transmitters].sort((a, b) =>
+    Number(isActive(b)) - Number(isActive(a)) ||
+    Number(isTransceiver(b)) - Number(isTransceiver(a)) ||
+    (a.downlink_low || Infinity) - (b.downlink_low || Infinity)
+  );
+}
+
+/** The transmitter most useful to a ham: FM repeater > FM > linear > any uplink > beacon. */
+function pickHeadlineTransmitter(transmitters) {
+  const active = transmitters.filter(isActive);
+  const isRepeater = (tx) => /repeater|transponder/i.test(tx.description || '');
+  const transceivers = active.filter(isTransceiver);
+
+  return (
+    transceivers.find((tx) => isFm(tx) && isRepeater(tx)) ||
+    transceivers.find(isFm) ||
+    mergedLinearTransponder(transceivers.filter(isLinear)) ||
+    transceivers.find(isRepeater) ||
+    transceivers[0] ||
+    active.find((tx) => tx.downlink_low) ||
+    null
+  );
+}
+
+/**
+ * Linear transponders are often listed as several adjacent segments (QO-100's
+ * CW / digimode / SSB sub-bands). Merge the segments sharing the widest
+ * segment's bands into one passband; distinct transponders (e.g. V/U and U/V)
+ * stay separate.
+ */
+function mergedLinearTransponder(linear) {
+  if (linear.length === 0) return null;
+  const width = (tx) => (tx.downlink_high || tx.downlink_low) - tx.downlink_low;
+  const widest = [...linear].sort((a, b) => width(b) - width(a))[0];
+  const sameBands = linear.filter((tx) =>
+    Math.abs(tx.uplink_low - widest.uplink_low) < 1e6 && Math.abs(tx.downlink_low - widest.downlink_low) < 1e6);
+  if (sameBands.length === 1) return widest;
+  const min = (key) => Math.min(...sameBands.map((tx) => tx[key]));
+  const max = (low, high) => Math.max(...sameBands.map((tx) => tx[high] || tx[low]));
+  return {
+    ...widest,
+    description: 'linear transponder',
+    uplink_low: min('uplink_low'),
+    uplink_high: max('uplink_low', 'uplink_high'),
+    downlink_low: min('downlink_low'),
+    downlink_high: max('downlink_low', 'downlink_high'),
+  };
+}
+
+/** Largest Doppler shift (Hz) seen by a ground station, for a circular-ish LEO orbit. */
+function maxDopplerHz(freqHz, orbit) {
+  const radius = EARTH_RADIUS_KM + (orbit.perigee + orbit.apogee) / 2;
+  const speed = Math.sqrt(MU_KM3_S2 / radius); // km/s
+  const radialAtHorizon = speed * (EARTH_RADIUS_KM / radius);
+  return (freqHz * radialAtHorizon) / SPEED_OF_LIGHT_KM_S;
+}
+
+function dopplerKhz(freqHz, orbit) {
+  return (maxDopplerHz(freqHz, orbit) / 1000).toFixed(1);
+}
+
+/**
+ * The FM channel a ham would use to work this satellite: an active single-channel
+ * FM transceiver (repeater preferred), or null.
+ */
+function fmChannel(transmitters) {
+  const fm = transmitters.filter((tx) => isActive(tx) && isTransceiver(tx) && isFm(tx));
+  return fm.find((tx) => /repeater|voice/i.test(tx.description || '')) || fm[0] || null;
+}
+
+/** Satellites with an FM channel, in amateur.txt order, as [{ sat, tx }]. */
+function fmSatellites(satellites) {
+  return satellites
+    .map((sat) => ({ sat, tx: fmChannel(loadTransmitters(sat.catalogNumber)) }))
+    .filter((entry) => entry.tx);
+}
+
+const FM_PAGE_PATH = '/fm-satellites/';
+
 module.exports = {
   SITE_URL,
   loadSatellites,
   loadTransmitters,
   loadFmLookup,
+  satelliteSlug,
+  satelliteDirPath,
   satellitePagePath,
   satellitePageUrl,
   lastUpdated,
   displayName,
   satelliteTitle,
   orbitFromTle,
+  isActive,
+  hasPassband,
+  isLinear,
+  isFm,
+  isTransceiver,
+  ctcssTone,
+  sortTransmitters,
+  pickHeadlineTransmitter,
+  mergedLinearTransponder,
+  dopplerKhz,
+  fmChannel,
+  fmSatellites,
+  FM_PAGE_PATH,
 };

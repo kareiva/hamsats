@@ -11,8 +11,15 @@ const router = createRouter({
     },
     {
       // Static per-satellite pages (see scripts/generate-satellite-pages.js)
-      path: '/satellite/:id',
+      // /satellite/<id>/ and /satellite/<id>/<slug>.html (the slug is ignored)
+      path: '/satellite/:id/:slug?',
       name: 'satellite',
+      component: HomeView
+    },
+    {
+      // Static FM satellites list; opens the map with the FM filter on
+      path: '/fm-satellites',
+      name: 'fm-satellites',
       component: HomeView
     },
     {
