@@ -18,7 +18,7 @@ test('searching for a satellite by name selects it', async ({ page }) => {
   await expect(match).toBeVisible();
   await match.click();
 
-  await expect(page).toHaveURL(/id=43017/);
+  await expect(page).toHaveURL(/\/satellite\/43017\//);
   await expect(page.locator('.status-item.satellite')).not.toContainText('Calculating...');
   await expect(searchInput).toHaveValue(/RADFXSAT/);
 });

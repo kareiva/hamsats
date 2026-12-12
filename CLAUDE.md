@@ -96,9 +96,12 @@ Five standalone functions used by feature classes — do not reimplement them:
 
 All user settings (home location, selected satellite, show-path toggle, Baofeng mode, cached elevation) are stored in `localStorage` via `src/components/map/utils/settings.ts` (`saveSetting` / `loadSetting` / `removeSetting`). The prefix is `satgazer_`.
 
-### URL parameter
+### Satellite URLs and SEO pages
 
-`?id=<NORAD_catalog_number>` — selects a satellite on load and is updated via `history.replaceState` as the user changes selections.
+- `/satellite/<NORAD_ID>/` — canonical URL for a satellite. `vite build` runs `scripts/generate-satellite-pages.js` (via a plugin in `vite.config.ts`) to write a static `dist/satellite/<id>/index.html` for every satellite in `public/amateur.txt`, with its own title, description, canonical, OG/Twitter tags, JSON-LD and crawlable transmitter table inside `#app` (between `<!--prerender:start/end-->` markers; Vue replaces it on mount).
+- `?id=<NORAD_ID>` — legacy form. `main.ts` redirects it to `/satellite/<id>/` when that page exists; otherwise (satellite only in the live Celestrak feed) the app still selects it via the query string.
+- `src/components/map/utils/seo.ts` — `satelliteUrl()` picks the URL for a selection (updated via `history.replaceState`), `updatePageMeta()` keeps title/description/canonical in sync. The set of IDs with pages comes from `__SATELLITE_PAGE_IDS__`, injected by `vite.config.ts`.
+- Homepage meta lives in `index.html`; `HOME_TITLE`/`HOME_DESCRIPTION` in `seo.ts` must match it.
 
 ## UX / Style rules
 
